@@ -19,6 +19,11 @@ LOCAL.add=async name=>{const id=Date.now().toString(36)+Math.random().toString(3
 const edit=(id,o)=>saveM({...LOCAL.meta,list:LOCAL.meta.list.map(x=>x.id===id?{...x,...o}:x)});
 LOCAL.rename=(id,name)=>edit(id,{name});
 LOCAL.setPlan=async(id,j)=>{await write(pre(id)+'plan/current',()=>j);await edit(id,{plan:j.title})};
+/* Adds or updates several people in one go: all of it saves, or none of it. */
+LOCAL.addFamily=async(people,me)=>{const nums=o=>Object.fromEntries(['kg','cm','age'].filter(k=>typeof o?.[k]==='number').map(k=>[k,o[k]])),have=new Set((await all('docs')).map(x=>x[0])),list=LOCAL.meta.list.map(x=>({...x})),puts=[];
+ if(me){if(me.name&&list[0].name==='Me')list[0].name=String(me.name).slice(0,16);if(!have.has('settings/main')&&Object.keys(nums(me)).length)puts.push(['settings/main',nums(me)])}
+ people.forEach((x,i)=>{let p=x.to&&list.find(y=>y.id===x.to);if(!p){p={id:Date.now().toString(36)+i+Math.random().toString(36).slice(2,5)};list.push(p)}Object.assign(p,{name:x.name.slice(0,16),key:x.key,plan:x.plan.title});puts.push([pre(p.id)+'plan/current',x.plan]);if(!have.has(pre(p.id)+'settings/main')&&Object.keys(nums(x.setup)).length)puts.push([pre(p.id)+'settings/main',nums(x.setup)])});
+ const m={...LOCAL.meta,list},t=(await open).transaction('docs','readwrite'),s=t.objectStore('docs');puts.forEach(([k,v])=>s.put(v,k));s.put(m,'people/list');await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});LOCAL.meta=m};
 LOCAL.setBak=d=>saveM({...LOCAL.meta,bak:d});
 LOCAL.remove=async id=>{if(id==='me')return;const P=pre(id),d=(await all('docs')).filter(x=>x[0].startsWith(P)),ph=d.filter(x=>x[0].startsWith(P+'photos/')&&x[1].asset).map(x=>x[1].asset);
  const t=(await open).transaction(['docs','blobs'],'readwrite');d.forEach(x=>t.objectStore('docs').delete(x[0]));ph.forEach(x=>t.objectStore('blobs').delete(x));await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});try{localStorage.removeItem('gympend-'+id)}catch{}await saveM({...LOCAL.meta,list:LOCAL.meta.list.filter(x=>x.id!==id)})};
