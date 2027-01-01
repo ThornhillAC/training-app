@@ -1,5 +1,6 @@
 /* Keeps everything on this device: documents and photos live in IndexedDB. */
-window.LOCAL={urls:{},can:false,ok(){return'Saved on this iPad.'+(this.can?' Ready to use offline.':'')},standalone:navigator.standalone===true||matchMedia('(display-mode: standalone)').matches};
+let gw='me';try{gw=localStorage.getItem('gymwho')||'me'}catch{}
+window.LOCAL={who:gw,meta:{list:[{id:'me',name:'Me'}]},plan:null,key:k=>gw==='me'?k:k+'-'+gw,name(){return this.meta.list.find(x=>x.id===this.who)?.name||'Me'},urls:{},can:false,ok(){return'Saved on this iPad.'+(this.can?' Ready to use offline.':'')},standalone:navigator.standalone===true||matchMedia('(display-mode: standalone)').matches};
 {
 const rq=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 const open=new Promise((ok,no)=>{const r=indexedDB.open('training-log',1);r.onupgradeneeded=()=>{r.result.createObjectStore('docs');r.result.createObjectStore('blobs')};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -9,8 +10,20 @@ const mix=(a,b)=>{for(const k in b)b[k]&&typeof b[k]==='object'&&!Array.isArray(
 const write=(p,fn)=>new Promise(async(ok,no)=>{try{const t=(await open).transaction('docs','readwrite'),s=t.objectStore('docs'),g=s.get(p);let bad;g.onsuccess=()=>{const v=fn(g.result);if(v===undefined)bad={code:'invalid_argument'};else s.put(v,p)};t.oncomplete=()=>bad?no(bad):ok();t.onerror=t.onabort=()=>no(t.error||{code:'unavailable'})}catch(e){no(e)}});
 const show=(id,b)=>LOCAL.urls[id]=URL.createObjectURL(new Blob([b.data],{type:b.type}));
 LOCAL.ready=all('blobs').then(r=>r.forEach(([id,b])=>show(id,b)));
-const db={doc:p=>({get:async()=>{const v=await tx('docs','readonly',s=>rq(s.get(p)));return{exists:v!==undefined,data:()=>v}},set:d=>write(p,()=>d),update:d=>write(p,o=>o===undefined?undefined:mix(o,d))}),
- collection:c=>({limit:()=>({onSnapshot:(f,bad)=>{LOCAL.ready.then(()=>all('docs')).then(r=>f({docs:r.filter(x=>x[0].startsWith(c+'/')).map(x=>({id:x[0].slice(c.length+1),data:()=>x[1]})),metadata:{fromCache:false}})).catch(bad)}})})};
+/* Other people's documents sit under their own prefix. The first person keeps the original paths. */
+const pre=w=>w==='me'?'':'u~'+w+'/',mine=p=>pre(LOCAL.who)+p;
+LOCAL.start=tx('docs','readonly',s=>rq(s.get('people/list'))).then(async m=>{if(m?.list?.length)LOCAL.meta=m;if(!LOCAL.meta.list.some(x=>x.id===LOCAL.who)){try{localStorage.setItem('gymwho','me')}catch{}location.reload();return new Promise(()=>{})}LOCAL.plan=await tx('docs','readonly',s=>rq(s.get(mine('plan/current'))))||null}).catch(()=>{});
+const saveM=async m=>{await write('people/list',()=>m);LOCAL.meta=m};
+LOCAL.open=w=>{try{localStorage.setItem('gymwho',w)}catch{}location.hash='today';location.reload()};
+LOCAL.add=async name=>{const id=Date.now().toString(36)+Math.random().toString(36).slice(2,5);await saveM({...LOCAL.meta,list:[...LOCAL.meta.list,{id,name}]});return id};
+const edit=(id,o)=>saveM({...LOCAL.meta,list:LOCAL.meta.list.map(x=>x.id===id?{...x,...o}:x)});
+LOCAL.rename=(id,name)=>edit(id,{name});
+LOCAL.setPlan=async(id,j)=>{await write(pre(id)+'plan/current',()=>j);await edit(id,{plan:j.title})};
+LOCAL.setBak=d=>saveM({...LOCAL.meta,bak:d});
+LOCAL.remove=async id=>{if(id==='me')return;const P=pre(id),d=(await all('docs')).filter(x=>x[0].startsWith(P)),ph=d.filter(x=>x[0].startsWith(P+'photos/')&&x[1].asset).map(x=>x[1].asset);
+ const t=(await open).transaction(['docs','blobs'],'readwrite');d.forEach(x=>t.objectStore('docs').delete(x[0]));ph.forEach(x=>t.objectStore('blobs').delete(x));await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});try{localStorage.removeItem('gympend-'+id)}catch{}await saveM({...LOCAL.meta,list:LOCAL.meta.list.filter(x=>x.id!==id)})};
+const db={doc:n=>{const p=mine(n);return({get:async()=>{const v=await tx('docs','readonly',s=>rq(s.get(p)));return{exists:v!==undefined,data:()=>v}},set:d=>write(p,()=>d),update:d=>write(p,o=>o===undefined?undefined:mix(o,d))})},
+ collection:n=>({limit:()=>({onSnapshot:(f,bad)=>{LOCAL.ready.then(()=>all('docs')).then(r=>{const c=mine(n);f({docs:r.filter(x=>x[0].startsWith(c+'/')).map(x=>({id:x[0].slice(c.length+1),data:()=>x[1]})),metadata:{fromCache:false}})}).catch(bad)}})})};
 const assets={upload:async b=>{const id='p'+Date.now()+Math.random().toString(36).slice(2,7),v={data:await b.arrayBuffer(),type:b.type};await tx('blobs','readwrite',s=>rq(s.put(v,id)));show(id,v);return{id}},
  delete:async id=>{await tx('blobs','readwrite',s=>rq(s.delete(id)));URL.revokeObjectURL(LOCAL.urls[id]);delete LOCAL.urls[id]}};
 const save=async({filename,data})=>{const f=new File([data],filename,{type:data.type});if(navigator.canShare?.({files:[f]}))return navigator.share({files:[f]});const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)};

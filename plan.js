@@ -1,0 +1,22 @@
+/* Checks and loads a private plan file. Plan files are never part of this site: they are opened from the device. */
+{
+const api={};
+const clean=v=>typeof v==='string'?v.replace(/&/g,'and').replace(/[<>]/g,'').replace(/"/g,'\u201d').replace(/'/g,'\u2019'):Array.isArray(v)?v.map(clean):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,clean(x)])):v;
+const url=u=>/^https:\/\/[^\s"'<>]+$/.test(u||'')?u:null;
+api.check=p=>{const e=[],n=(v,a,b)=>typeof v==='number'&&v>=a&&v<=b,t=v=>typeof v==='string'&&v.trim()!=='',ok=(c,m)=>{if(!c)e.push(m)},L=v=>Array.isArray(v);
+ if(!p||p.app!=='training-plan'||p.v!==1)return['This is not a plan file for this app.'];
+ ok(t(p.title),'title is missing');ok(L(p.phases)&&p.phases.length>0&&p.phases.length<=6,'phases must be a list of 1 to 6');if(e.length)return e;const N=p.phases.length;
+ p.phases.forEach((f,i)=>{ok(t(f.name),`phase ${i+1}: name is missing`);ok(Number.isInteger(f.weeks)&&n(f.weeks,1,52),`phase ${i+1}: weeks must be 1 to 52`);ok(f.weightPctPerWeek==null||n(f.weightPctPerWeek,-1,1),`phase ${i+1}: weightPctPerWeek must be between -1 and 1`);ok(!f.food||n(f.food.kcal,1000,5000),`phase ${i+1}: food.kcal must be 1000 to 5000`)});
+ ok(p.phases.reduce((a,f)=>a+(f.weeks||0),0)<=52,'phases add up to more than 52 weeks');
+ ok(p.maxBarJump==null||n(p.maxBarJump,1,20),'maxBarJump must be 1 to 20 kg');
+ ok(p.exercises&&typeof p.exercises==='object','exercises is missing');ok(L(p.days)&&p.days.length===7,'days must list 7 days, Monday first');if(e.length)return e;
+ for(const[k,x]of Object.entries(p.exercises)){ok(/^[a-z][a-z0-9]{0,15}$/.test(k),`exercise id "${k}" must be short lower case letters and numbers`);ok(t(x.name)&&t(x.cue),`${k}: needs name and cue`);ok(['bar','ez','db','bw','wt'].includes(x.type),`${k}: type must be bar, ez, db, bw or wt`);ok(L(x.reps)&&x.reps.length===2&&n(x.reps[0],1,600)&&n(x.reps[1],x.reps[0],600),`${k}: reps must be [low, high]`);ok(n(x.rest,15,600),`${k}: rest must be 15 to 600 seconds`);ok(L(x.sets)&&x.sets.length===N&&x.sets.every(s=>Number.isInteger(s)&&n(s,0,10)),`${k}: sets needs one number per phase (${N})`)}
+ const seen={};p.days.forEach((d,i)=>{ok(t(d.title)&&t(d.short),`day ${i+1}: needs title and short`);ok(L(d.exercises),`day ${i+1}: exercises must be a list`);(d.exercises||[]).forEach(x=>{ok(p.exercises[x],`day ${i+1}: unknown exercise ${x}`);ok(!seen[x],`${x} is used on two days. Give each day its own id, such as ${x}2`);seen[x]=1});ok(!d.cardio||(L(d.cardio.minutes)&&d.cardio.minutes.length===N&&d.cardio.minutes.every(m=>n(m,0,240))),`day ${i+1}: cardio.minutes needs one number per phase`)});
+ Object.keys(p.exercises).forEach(k=>ok(seen[k],`exercise ${k} is not used on any day`));
+ if(p.meals){ok(L(p.meals)&&p.meals.length===N,'meals needs one list per phase');for(const[k,f]of Object.entries(p.foods||{}))ok(L(f)&&t(f[0])&&f.slice(1,5).length===4&&f.slice(1,5).every(x=>n(x,0,950)),`food ${k}: must be [name, kcal, protein, carbs, fat, buy factor]`);(L(p.meals)?p.meals:[]).forEach((m,i)=>(L(m)?m:[]).forEach(q=>{ok(t(q.name)&&q.items,`meals, phase ${i+1}: each meal needs name and items`);Object.entries(q.items||{}).forEach(([k,g])=>{ok(p.foods?.[k],`meals, phase ${i+1}: unknown food ${k}`);ok(n(g,1,2000),`meals, phase ${i+1}: grams for ${k}`)})}))}
+ (p.research||[]).forEach((r,i)=>{ok(t(r.title)&&t(r.finding),`research ${i+1}: needs title and finding`);(r.links||[]).forEach(l=>ok(t(l.text)&&url(l.url),`research ${i+1}: links need text and an https url`))});
+ return e};
+api.load=p=>{const c=clean(p);(c.research||[]).forEach((r,i)=>r.links=(p.research[i].links||[]).map(l=>({text:clean(l.text),url:url(l.url)})).filter(l=>l.url));
+ return{...c,W:c.phases.reduce((a,f)=>a+f.weeks,0),EX:Object.fromEntries(Object.entries(c.exercises).map(([k,x])=>[k,{n:x.name,t:x.type,lo:x.reps[0],hi:x.reps[1],r:x.rest,sets:x.sets,cue:x.cue,swap:x.swap||'',side:x.eachSide?1:0,sec:x.seconds?1:0}])),DAYS:c.days.map((d,i)=>({d:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i],s:d.short,t:d.title,ex:d.exercises,card:d.cardio?.minutes||c.phases.map(()=>0),cn:d.cardio?.note||''}))}};
+if(typeof module!=='undefined'&&typeof window==='undefined'){module.exports=api;if(require.main===module){const r=api.check(JSON.parse(require('fs').readFileSync(process.argv[2],'utf8')));console.log(r.length?'NOT OK\n'+r.join('\n'):'OK');process.exit(r.length?1:0)}}else window.PLAN=api;
+}
