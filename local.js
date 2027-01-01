@@ -19,13 +19,20 @@ LOCAL.add=async name=>{const id=Date.now().toString(36)+Math.random().toString(3
 const edit=(id,o)=>saveM({...LOCAL.meta,list:LOCAL.meta.list.map(x=>x.id===id?{...x,...o}:x)});
 LOCAL.look=o=>edit(LOCAL.who,o);
 LOCAL.rename=(id,name)=>edit(id,{name});
-LOCAL.setPlan=async(id,j)=>{await write(pre(id)+'plan/current',()=>j);await edit(id,{plan:j.title})};
+/* Before a plan changes, mark what the old one asked for: every day of past weeks with a log, and each logged day of this week. */
+const weekNo=st=>st?Math.max(1,Math.floor((Date.now()-new Date(st+'T00:00').getTime())/6048e5)+1):1;
+const stampOld=(docs,P,to)=>{const from=docs.get(P+'plan/current');if(!from)return[];let A,B;try{A=PLAN.load(from);B=PLAN.load(to)}catch{return[]}
+ const setsIn=(C,id,w)=>{let i=0,e=C.phases[0].weeks;while(w>e&&i<C.phases.length-1)e+=C.phases[++i].weeks;const ev=C.easyEvery??5,n=C.EX[id].sets[i];return ev>0&&w%ev===0&&n?Math.max(1,Math.ceil(n*.6)):n},day=(C,d,w)=>({t:C.DAYS[d].t,s:C.DAYS[d].s,x:Object.fromEntries(C.DAYS[d].ex.map(x=>[x,setsIn(C,x,w)]))});
+ const now=weekNo(docs.get(P+'settings/main')?.start||to.start),logged=s=>Object.values(s?.ex||{}).some(x=>Object.values(x).some(y=>y?.done)),key=(w,d)=>P+'sessions/w'+String(w).padStart(2,'0')+'d'+(d+1),weeks=new Set([...docs].filter(([k,s])=>k.startsWith(P+'sessions/')&&(logged(s)||s.sport||s.cardio?.min)).map(([,s])=>s.w)),out=[];
+ for(const w of weeks)for(let d=0;d<7;d++){const s=docs.get(key(w,d));if(s?.pl||(w>=now&&!logged(s)))continue;const a=day(A,d,w);if(JSON.stringify(a)!==JSON.stringify(day(B,d,w)))out.push([key(w,d),{...(s||{w,d}),pl:a}])}return out};
+LOCAL.setPlan=async(id,j)=>{const p=stampOld(new Map(await all('docs')),pre(id),j);for(const[k,v]of p)await write(k,()=>v);await write(pre(id)+'plan/current',()=>j);await edit(id,{plan:j.title})};
 /* Adds or updates several people in one go: all of it saves, or none of it. */
 LOCAL.addFamily=async(people,me)=>{const nums=o=>Object.fromEntries(['kg','cm','age'].filter(k=>typeof o?.[k]==='number').map(k=>[k,o[k]])),docs=new Map(await all('docs')),have=new Set(docs.keys()),list=LOCAL.meta.list.map(x=>({...x})),puts=[];
  if(me){if(me.name&&list[0].name==='Me')list[0].name=String(me.name).slice(0,16);if(!have.has('settings/main')&&Object.keys(nums(me)).length)puts.push(['settings/main',nums(me)])}
- people.forEach((x,i)=>{let p=x.to&&list.find(y=>y.id===x.to);if(!p){p={id:Date.now().toString(36)+i+Math.random().toString(36).slice(2,5)};list.push(p)}Object.assign(p,{name:x.name.slice(0,16),key:x.key,plan:x.plan.title});puts.push([pre(p.id)+'plan/current',x.plan]);const sk=pre(p.id)+'settings/main',cur=docs.get(sk),o=cur?{...cur}:nums(x.setup);
+ people.forEach((x,i)=>{let p=x.to&&list.find(y=>y.id===x.to);if(!p){p={id:Date.now().toString(36)+i+Math.random().toString(36).slice(2,5)};list.push(p)}Object.assign(p,{name:x.name.slice(0,16),key:x.key,plan:x.plan.title});puts.push(...stampOld(docs,pre(p.id),x.plan),[pre(p.id)+'plan/current',x.plan]);const sk=pre(p.id)+'settings/main',cur=docs.get(sk),o=cur?{...cur}:nums(x.setup);
   /* a starting week from the file, only if this person has not set their own */
-  if(/^[0-6]{7}:[0-4]{7}$/.test(x.week||'')&&!Object.values(cur?.lay||{}).some(Boolean)){const st=cur?.start||x.plan.start,n=st?Math.max(1,Math.floor((Date.now()-new Date(st+'T00:00').getTime())/6048e5)+1):1,lg=[...have].some(k=>k.startsWith(pre(p.id)+'sessions/w'+String(n).padStart(2,'0')));o.lay={...(cur?.lay||{}),['w'+(lg?n+1:n)]:x.week}}
+  const ls=Object.entries(cur?.lay||{}).filter(y=>y[1]).sort((a,b)=>b[0].slice(1)-a[0].slice(1)),was=ls[0]?.[1];
+  if(/^[0-6]{7}:[0-4]{7}$/.test(x.week||'')&&(!was||(x.weekWas||[]).includes(was))){const n=weekNo(cur?.start||x.plan.start),od=(was||'0123456').slice(0,7),mv=[...od].filter((c,i)=>c!==x.week[i]),lg=mv.some(c=>have.has(pre(p.id)+'sessions/w'+String(n).padStart(2,'0')+'d'+(+c+1)));o.lay={...Object.fromEntries(ls.filter(y=>+y[0].slice(1)<n)),['w'+(lg?n+1:n)]:x.week,...(lg&&was&&ls[0][0]==='w'+n?{['w'+n]:was}:{})}}
   if(Object.keys(o).length)puts.push([sk,o])});
  const m={...LOCAL.meta,list},t=(await open).transaction('docs','readwrite'),s=t.objectStore('docs');puts.forEach(([k,v])=>s.put(v,k));s.put(m,'people/list');await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});LOCAL.meta=m};
 LOCAL.setBak=d=>saveM({...LOCAL.meta,bak:d});
