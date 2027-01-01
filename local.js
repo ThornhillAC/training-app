@@ -17,6 +17,7 @@ const saveM=async m=>{await write('people/list',()=>m);LOCAL.meta=m};
 LOCAL.open=w=>{try{localStorage.setItem('gymwho',w)}catch{}location.hash='today';location.reload()};
 LOCAL.add=async name=>{const id=Date.now().toString(36)+Math.random().toString(36).slice(2,5);await saveM({...LOCAL.meta,list:[...LOCAL.meta.list,{id,name}]});return id};
 const edit=(id,o)=>saveM({...LOCAL.meta,list:LOCAL.meta.list.map(x=>x.id===id?{...x,...o}:x)});
+LOCAL.look=o=>edit(LOCAL.who,o);
 LOCAL.rename=(id,name)=>edit(id,{name});
 LOCAL.setPlan=async(id,j)=>{await write(pre(id)+'plan/current',()=>j);await edit(id,{plan:j.title})};
 /* Adds or updates several people in one go: all of it saves, or none of it. */
